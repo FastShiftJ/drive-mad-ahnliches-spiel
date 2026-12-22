@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Rumpelfahrt</title>
+<meta name="claude:search" content="Rumpelfahrt ist ein 2D-Fahrspiel mit Physik: Man steuert kleine Fahrzeuge über Rampen, Wippen, Hängebrücken, Kistenstapel und Rotoren bis zur Zielflagge, ohne auf dem Dach zu landen. Bunte Klötzchen-Optik, zwölf Level, Tastatur oder Touch. Genre: Physik-Fahrspiel, Stunt-Auto, ähnlich wie Drive Mad.">
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+html,body{height:100%;overflow:hidden;background:#1d2440;font-family:ui-rounded,system-ui,-apple-system,"Segoe UI",sans-serif;color:#fff}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+button{font:inherit;color:inherit;border:0;cursor:pointer;touch-action:none}
+.btn{background:#ffcb3d;color:#2a1d00;font-weight:800;border-radius:12px;padding:10px 18px;box-shadow:0 4px 0 #b9850a}
+.btn:active{transform:translateY(3px);box-shadow:0 1px 0 #b9850a}
+.btn:focus-visible,.lv:focus-visible{outline:3px solid #fff;outline-offset:2px}
+#hud{position:fixed;left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:calc(10px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 0 calc(12px + env(safe-area-inset-left));pointer-events:none}
+#hud button{pointer-events:auto;padding:8px 12px}
+#info{text-align:center;font-weight:800;text-shadow:0 2px 3px #0008;font-variant-numeric:tabular-nums}
+#info small{display:block;font-weight:600;opacity:.9}
+.pad{position:fixed;bottom:calc(18px + env(safe-area-inset-bottom));width:min(40vw,170px);height:96px;border-radius:22px;background:#ffffff38;font-size:40px;font-weight:900;border:3px solid #ffffff70}
+.pad.on{background:#ffcb3dcc}
+#l{left:calc(14px + env(safe-area-inset-left))}
+#r{right:calc(14px + env(safe-area-inset-right))}
+.screen{position:fixed;inset:0;background:#141a33e8;display:flex;flex-direction:column;align-items:center;justify-content:safe center;gap:14px;padding:24px;overflow:auto;text-align:center}
+.screen[hidden]{display:none}
+h1{font-size:clamp(36px,9vw,68px);color:#ffcb3d;text-shadow:0 5px 0 #b9500a;transform:rotate(-3deg)}
+p{max-width:460px;line-height:1.45}
+#grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;width:min(440px,100%)}
+.lv{background:#38457a;border-radius:12px;padding:10px 4px;font-weight:800;font-size:22px;min-height:64px}
+.lv small{display:block;font-size:12px;opacity:.85;font-weight:600}
+.lv.done{background:#2f8f5b}
+.lv:disabled{opacity:.35;cursor:default}
+.row{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+#end{background:#141a33b0}
+#end h2{font-size:38px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">
+  <button class="btn" id="bMenu">☰ Level</button>
+  <div id="info"></div>
+  <button class="btn" id="bRe">↻ Neu</button>
+</div>
+<button class="pad" id="l" aria-label="Rückwärts">◀</button>
+<button class="pad" id="r" aria-label="Gas">▶</button>
+<div class="screen" id="menu">
+  <h1>RUMPELFAHRT</h1>
+  <p>Bring dein Gefährt heil zur Zielflagge. Landet der Kopf des Fahrers auf etwas Hartem, ist Schluss.<br>
+  <b>▶ / D</b> Gas · <b>◀ / A</b> rückwärts · in der Luft neigst du damit das Auto (▶ nach vorn, ◀ nach hinten) · <b>R</b> Neustart</p>
+  <div id="grid"></div>
+</div>
+<div class="screen" id="end" hidden>
+  <h2 id="endT"></h2>
+  <p id="endP"></p>
+  <div class="row">
+    <button class="btn" id="bAgain">↻ Nochmal</button>
+    <button class="btn" id="bNext">Weiter ▶</button>
+  </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+<script>
+"use strict";
+const {Engine,Composite,Bodies,Body,Constraint,Vertices,Query,Events}=Matter;
+const $=id=>document.getElementById(id);
+const STEP=1000/120;
+
+/* ---------- Fahrzeuge ---------- */
+const CARS={
+  buggy:{w:96,h:24,r:19,wx:36,wy:18,speed:.26,color:'#ff5a4e',cab:[-14,-22,40,22]},
+  monster:{w:104,h:24,r:30,wx:42,wy:26,speed:.18,color:'#8a5cff',cab:[-8,-23,44,22]},
+  bus:{w:170,h:36,r:18,wx:62,wy:24,speed:.24,color:'#ffb020',cab:[0,-24,150,14]}
+};
+
+/* ---------- Level: ground = Liste von Streckenzügen [x,y,...] ---------- */
+const L=[
+ {n:'Probefahrt',car:'buggy',g:[[-300,400, 500,400, 640,360, 780,400, 950,400, 1060,350, 1170,400, 1900,400]],goal:1700},
+ {n:'Sprung',car:'buggy',g:[[-300,400, 500,400, 640,370, 720,335],[830,390, 1000,400, 1800,400]],goal:1600},
+ {n:'Buckelpiste',car:'monster',g:[[-300,400, 350,400, 420,365, 490,400, 560,355, 630,400, 700,340, 790,400, 860,360, 930,400, 1100,400, 1280,290, 1360,290, 1540,400, 2100,400]],goal:1900},
+ {n:'Wippe',car:'buggy',g:[[-300,400, 500,400],[540,520, 940,520],[940,400, 1900,400]],goal:1650,
+   seesaw:[[720,412,440]]},
+ {n:'Kistenlager',car:'monster',g:[[-300,400, 2000,400]],goal:1700,
+   crates:[[600,400,3,3,34],[1050,400,2,5,34],[1350,400,4,2,30]]},
+ {n:'Hängebrücke',car:'buggy',g:[[-300,400, 450,400],[990,400, 1800,400]],goal:1550,
+   bridge:[[450,400,990,400,12]]},
+ {n:'Busfahrt',car:'bus',g:[[-300,400, 450,400, 700,310, 850,310, 1100,400, 1350,400],[1405,400, 2300,400]],goal:2050},
+ {n:'Aufzug',car:'buggy',g:[[-300,400, 500,400],[750,230, 1100,230, 1250,300, 1900,300]],goal:1650,
+   movers:[{x:625,y:410,w:230,h:20,dx:0,dy:-170,t:6}]},
+ {n:'Windmühle',car:'monster',g:[[-300,400, 1900,400]],goal:1650,
+   spin:[[700,245,190,.008],[1200,230,210,-.009]]},
+ {n:'Fähre',car:'buggy',g:[[-300,400, 500,400],[1060,400, 1800,400]],goal:1550,
+   movers:[{x:640,y:410,w:250,h:20,dx:280,dy:0,t:7}]},
+ {n:'Felsbrocken',car:'monster',g:[[-300,400, 500,400, 1300,240, 1450,240, 1650,400, 2200,400]],goal:2000,
+   balls:[[950,250,28],[1400,200,34]]},
+ {n:'Großes Finale',car:'buggy',g:[[-300,400, 400,400, 520,360, 600,325],[700,385, 900,400, 1000,400],[1440,400, 1700,400],[2000,230, 2300,230, 2500,400, 3000,400]],goal:2800,
+   bridge:[[1000,400,1440,400,10]],movers:[{x:1850,y:410,w:300,h:20,dx:0,dy:-170,t:6}],crates:[[2650,400,2,3,30]]}
+];
+
+/* ---------- Welt ---------- */
+let S=null;
+const terrain={isStatic:true,friction:1,frictionStatic:2,label:'ground'};
+
+function load(i){
+  const lv=L[i];
+  const engine=Engine.create({positionIterations:12,velocityIterations:10,constraintIterations:4});
+  engine.gravity.y=1;
+  const W=engine.world, add=b=>(Composite.add(W,b),b);
+  S={i,lv,engine,ground:[],loose:[],movers:[],spin:[],links:[],t:0,state:'play',started:false,deathY:0};
+  let maxY=0;
+  for(const p of lv.g){
+    for(let k=0;k+3<p.length;k+=2){
+      const [x1,y1,x2,y2]=p.slice(k,k+4);
+      const v=[{x:x1,y:y1},{x:x2,y:y2},{x:x2,y:y2+70},{x:x1,y:y1+70}];
+      const c=Vertices.centre(v);
+      S.ground.push(add(Bodies.fromVertices(c.x,c.y,[v],terrain)));
+      maxY=Math.max(maxY,y1,y2);
+    }
+  }
+  S.deathY=maxY+260;
+  for(const [x,y,len] of lv.seesaw||[]){
+    const b=add(Bodies.rectangle(x,y,len,18,{friction:1,density:.002,label:'plank'}));
+    add(Constraint.create({pointA:{x,y},bodyB:b,length:0,stiffness:1}));
+    add(Bodies.rectangle(x,y+70,24,110,{isStatic:true,label:'post',collisionFilter:{mask:0}}));
+    Body.setAngle(b,-.2);
+    S.loose.push(b);
+  }
+  for(const [x1,y1,x2,y2,n] of lv.bridge||[]){
+    const dx=(x2-x1)/n, grp=Body.nextGroup(true);
+    let prev=null;
+    for(let k=0;k<n;k++){
+      const b=add(Bodies.rectangle(x1+dx*(k+.5),y1+7,dx-2,14,{friction:1,density:.003,label:'plank',collisionFilter:{group:grp}}));
+      const c=Constraint.create({bodyB:b,pointB:{x:-dx/2,y:0},length:2,stiffness:.9,damping:.1,
+        ...(prev?{bodyA:prev,pointA:{x:dx/2,y:0}}:{pointA:{x:x1,y:y1+7}})});
+      add(c);S.links.push(c);S.loose.push(b);prev=b;
+    }
+    const c=add(Constraint.create({bodyA:prev,pointA:{x:dx/2,y:0},pointB:{x:x2,y:y2+7},length:2,stiffness:.9,damping:.1}));
+    S.links.push(c);
+  }
+  for(const [x,y,cols,rows,s] of lv.crates||[])
+    for(let c=0;c<cols;c++)for(let r=0;r<rows;r++)
+      S.loose.push(add(Bodies.rectangle(x+c*(s+1),y-s/2-r*s,s,s,{density:.0004,friction:.6,label:'crate'})));
+  for(const [x,y,r] of lv.balls||[])
+    S.loose.push(add(Bodies.circle(x,y,r,{density:.0008,friction:.5,label:'ball'},24)));
+  for(const m of lv.movers||[]){
+    const b=add(Bodies.rectangle(m.x,m.y,m.w,m.h,{...terrain,label:'mover'}));
+    S.movers.push({b,m,clock:0,on:false});
+  }
+  for(const [x,y,len,v] of lv.spin||[])
+    S.spin.push({b:add(Bodies.rectangle(x,y,len,16,{isStatic:true,friction:.4,label:'rotor'})),x,y,v});
+  makeCar(CARS[lv.car]);
+  for(let k=0;k<60;k++)Engine.update(engine,STEP);   // setzen lassen
+  S.cam={x:S.car.body.position.x,y:S.car.body.position.y};
+}
+
+function makeCar(d){
+  const W=S.engine.world, x=120, y=400-d.r-d.wy-4, grp=Body.nextGroup(true);
+  const base=Bodies.rectangle(x,y,d.w,d.h,{chamfer:{radius:8}});
+  const [cx,cy,cw,ch]=d.cab;
+  const cab=Bodies.rectangle(x+cx,y+cy,cw,ch,{chamfer:{radius:6}});
+  const body=Body.create({parts:[base,cab],collisionFilter:{group:grp},friction:.3,label:'car'});
+  Body.setDensity(body,.0015);
+  const off={x:x-body.position.x,y:y-body.position.y};
+  const wheels=[-d.wx,d.wx].map(wx=>Bodies.circle(x+wx,y+d.wy,d.r,
+    {collisionFilter:{group:grp},friction:1,frictionStatic:3,density:.0015,label:'wheel'},28));
+  Composite.add(W,[body,...wheels]);
+  for(const w of wheels){
+    const lx=w.position.x-body.position.x, ly=w.position.y-body.position.y;
+    for(const s of[-24,24])
+      Composite.add(W,Constraint.create({bodyA:body,pointA:{x:lx+s,y:ly-30},bodyB:w,stiffness:.22,damping:.12}));
+  }
+  const head={x:off.x+cx+(d===CARS.bus?62:2),y:off.y+cy-ch/2-7};
+  S.car={d,body,wheels,off,head};
+}
+
+const world=(b,p)=>{const c=Math.cos(b.angle),s=Math.sin(b.angle);
+  return{x:b.position.x+p.x*c-p.y*s,y:b.position.y+p.x*s+p.y*c}};
+
+function step(left,right){
+  const {engine,car}=S;
+  const dir=(right?1:0)-(left?1:0);
+  if(dir||left||right)S.started=true;
+  const solid=Composite.allBodies(engine.world).filter(b=>b.label!=='car'&&b.label!=='wheel'&&b.label!=='post');
+  const grounded=car.wheels.some(w=>Query.region(solid,{min:{x:w.position.x-car.d.r-2,y:w.position.y-car.d.r-2},max:{x:w.position.x+car.d.r+2,y:w.position.y+car.d.r+2}})
+    .some(b=>Query.collides(w,[b]).length));
+  if(S.state==='play'){
+    for(const w of car.wheels){
+      const a=w.angularVelocity;
+      if(dir){const t=dir*car.d.speed; Body.setAngularVelocity(w,a+Math.max(-.006,Math.min(.006,t-a)))}
+      else Body.setAngularVelocity(w,a*(left&&right?.8:.985));
+    }
+    if(dir){
+      const av=car.body.angularVelocity, k=grounded?.00022:.0011;
+      if(av*dir<.05)Body.setAngularVelocity(car.body,av+dir*k);
+    }
+  }
+  // zusätzlicher Schub am Boden, damit auch schwere Fahrzeuge Steigungen schaffen
+  if(S.state==='play'&&dir&&grounded&&car.body.velocity.x*dir<4){
+    const f=dir*.00028*(car.body.mass+car.wheels[0].mass+car.wheels[1].mass);
+    Body.applyForce(car.body,car.body.position,{x:Math.cos(car.body.angle)*f,y:Math.sin(car.body.angle)*f});
+  }
+  for(const o of S.movers){
+    // Plattform fährt erst los, wenn das Auto sie berührt, wartet oben kurz und kehrt zurück
+    if(!o.on&&car.wheels.every(w=>Query.collides(w,[o.b]).length))o.on=true;
+    if(o.on)o.clock+=STEP/1000;
+    const {m}=o, u=(o.clock/m.t)%1;
+    const e=v=>v*v*(3-2*v);
+    const f=u<.08?0:u<.45?e((u-.08)/.37):u<.65?1:e((1-u)/.35);
+    const nx=m.x+m.dx*f, ny=m.y+m.dy*f;
+    const v={x:nx-o.b.position.x,y:ny-o.b.position.y};
+    Body.setPosition(o.b,{x:nx,y:ny});
+    Body.setVelocity(o.b,v);
+  }
+  for(const r of S.spin){
+    Body.setAngle(r.b,r.b.angle+r.v);
+    Body.setAngularVelocity(r.b,r.v);
+  }
+  Engine.update(engine,STEP);
+  if(S.state!=='play')return;
+  if(S.started)S.t+=STEP/1000;
+  const hp=world(car.body,car.head);
+  if(Query.point(solid,hp).length||Query.region(solid,{min:{x:hp.x-6,y:hp.y-6},max:{x:hp.x+6,y:hp.y+6}}).some(b=>Query.point([b],hp).length||Query.ray([b],{x:hp.x-6,y:hp.y},{x:hp.x+6,y:hp.y},2).length))
+    finish(false,'Autsch, der Kopf!');
+  else if(car.body.position.y>S.deathY)finish(false,'Abgestürzt!');
+  else if(car.body.position.x>S.lv.goal)finish(true,'Geschafft!');
+}
+
+/* ---------- Fortschritt ---------- */
+let save={best:{}};
+try{const s=JSON.parse(localStorage.getItem('rumpelfahrt'));if(s&&s.best)save=s}catch(e){}
+let endTimer=0, current=0, inMenu=true;
+
+function finish(win,title){
+  S.state=win?'won':'lost';
+  let text='Gleich nochmal?';
+  if(win){
+    const old=save.best[S.i];
+    if(!(old<=S.t)){save.best[S.i]=S.t;try{localStorage.setItem('rumpelfahrt',JSON.stringify(save))}catch(e){}}
+    text=`Zeit: ${S.t.toFixed(2)} s`+(old===undefined?'':S.t<old?' · neue Bestzeit!':` · Bestzeit ${old.toFixed(2)} s`);
+    if(S.i===L.length-1)text+=' · Du hast alle Level gemeistert!';
+  }
+  endTimer=setTimeout(()=>{
+    $('endT').textContent=title;$('endP').textContent=text;
+    $('bNext').hidden=!(win&&S.i<L.length-1);
+    $('end').hidden=false;
+    (win&&S.i<L.length-1?$('bNext'):$('bAgain')).focus();
+  },win?350:800);
+}
+function start(i){
+  clearTimeout(endTimer);current=i;inMenu=false;
+  $('menu').hidden=$('end').hidden=true;
+  if(document.activeElement)document.activeElement.blur();
+  load(i);
+}
+function menu(){
+  clearTimeout(endTimer);inMenu=true;
+  $('end').hidden=true;$('menu').hidden=false;
+  const g=$('grid');g.textContent='';
+  L.forEach((lv,i)=>{
+    const b=document.createElement('button');
+    const best=save.best[i], open=i===0||save.best[i-1]!==undefined||best!==undefined;
+    b.className='lv'+(best!==undefined?' done':'');
+    b.disabled=!open;
+    b.innerHTML=`${open?i+1:'🔒'}<small>${lv.n}</small>`+(best!==undefined?`<small>${best.toFixed(1)} s</small>`:'');
+    b.onclick=()=>start(i);
+    g.appendChild(b);
+  });
+}
+$('bMenu').onclick=menu;
+$('bRe').onclick=$('bAgain').onclick=()=>start(current);
+$('bNext').onclick=()=>start(current+1);
+
+/* ---------- Eingabe ---------- */
+const keys=new Set(), touch={l:new Set(),r:new Set()};
+addEventListener('keydown',e=>{
+  if(inMenu)return;
+  if(e.code==='KeyR')start(current);
+  else if(e.code==='Escape')menu();
+  else{keys.add(e.code);if(/Arrow|Space/.test(e.code))e.preventDefault()}
+});
+addEventListener('keyup',e=>keys.delete(e.code));
+addEventListener('blur',()=>{keys.clear();touch.l.clear();touch.r.clear()});
+for(const id of['l','r']){
+  const el=$(id);
+  const up=e=>{touch[id].delete(e.pointerId);el.classList.toggle('on',touch[id].size>0)};
+  el.addEventListener('pointerdown',e=>{e.preventDefault();el.setPointerCapture(e.pointerId);touch[id].add(e.pointerId);el.classList.add('on')});
+  for(const t of['pointerup','pointercancel','lostpointercapture'])el.addEventListener(t,up);
+}
+addEventListener('contextmenu',e=>e.preventDefault());
+
+/* ---------- Zeichnen ---------- */
+const cv=$('c'), g=cv.getContext('2d');
+let VW=0,VH=0,DPR=1;
+function resize(){DPR=Math.min(devicePixelRatio||1,2);VW=innerWidth;VH=innerHeight;cv.width=VW*DPR;cv.height=VH*DPR}
+addEventListener('resize',resize);resize();
+
+function poly(b,fill,line){
+  const v=b.vertices;g.beginPath();g.moveTo(v[0].x,v[0].y);
+  for(let i=1;i<v.length;i++)g.lineTo(v[i].x,v[i].y);
+  g.closePath();g.fillStyle=fill;g.fill();
+  if(line){g.strokeStyle=line;g.lineWidth=2.5;g.stroke()}
+}
+function rr(x,y,w,h,r,fill){g.beginPath();g.roundRect?g.roundRect(x,y,w,h,r):g.rect(x,y,w,h);g.fillStyle=fill;g.fill()}
+
+function draw(){
+  const sky=g.createLinearGradient(0,0,0,VH*DPR);
+  sky.addColorStop(0,'#4fa8ef');sky.addColorStop(1,'#c9ecff');
+  g.setTransform(1,0,0,1,0,0);g.fillStyle=sky;g.fillRect(0,0,cv.width,cv.height);
+  const {car,cam,lv}=S, p=car.body.position;
+  cam.x+=(p.x-cam.x)*.12;
+  cam.y+=(Math.min(p.y,S.deathY-200)-cam.y)*.08;
+  const z=Math.max(.5,Math.min(1.5,Math.min(VW/760,VH/520)));
+  // ferne Hügel
+  for(const [f,col,h] of[[.15,'#9ed1c4',.68],[.35,'#74bba0',.78]]){
+    g.setTransform(DPR,0,0,DPR,0,0);g.fillStyle=col;g.beginPath();g.moveTo(0,VH);
+    for(let x=0;x<=VW+20;x+=20){const u=x+cam.x*f;g.lineTo(x,VH*h+Math.sin(u/137)*34+Math.sin(u/61)*14-(cam.y-340)*f*.4)}
+    g.lineTo(VW,VH);g.fill();
+  }
+  g.setTransform(DPR*z,0,0,DPR*z,DPR*(VW*.38-cam.x*z),DPR*(VH*.56-cam.y*z));
+  // Wasser im Abgrund
+  g.fillStyle='#2b6fd0';g.fillRect(cam.x-2000,S.deathY-70,4000,1200);
+  // Boden
+  for(const pts of lv.g){
+    const n=pts.length;
+    const path=off=>{g.beginPath();g.moveTo(pts[0],pts[1]+off);for(let k=2;k<n;k+=2)g.lineTo(pts[k],pts[k+1]+off)};
+    path(0);g.lineTo(pts[n-2],S.deathY+600);g.lineTo(pts[0],S.deathY+600);g.closePath();g.fillStyle='#8a5a3b';g.fill();
+    path(8);g.strokeStyle='#4fbf4a';g.lineWidth=16;g.lineJoin='round';g.stroke();
+  }
+  // Ziel
+  const gx=lv.goal, gy=groundY(gx);
+  g.fillStyle='#333';g.fillRect(gx-3,gy-130,6,130);
+  for(let i=0;i<5;i++)for(let j=0;j<3;j++){g.fillStyle=(i+j)%2?'#111':'#fff';g.fillRect(gx+3+i*13,gy-130+j*13,13,13)}
+  for(const c of S.links){
+    const a=c.bodyA?world(c.bodyA,rot(c.pointA,-c.bodyA.angle)):c.pointA, b=c.bodyB?world(c.bodyB,rot(c.pointB,-c.bodyB.angle)):c.pointB;
+    g.strokeStyle='#4a3424';g.lineWidth=5;g.beginPath();g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);g.stroke();
+  }
+  for(const b of Composite.allBodies(S.engine.world))if(b.label==='post')poly(b,'#6b4a33');
+  for(const b of S.loose){
+    if(b.label==='crate'){poly(b,'#e2a24c','#8c5a1d');const v=b.vertices;g.beginPath();g.moveTo(v[0].x,v[0].y);g.lineTo(v[2].x,v[2].y);g.stroke()}
+    else if(b.label==='ball'){poly(b,'#8d93a3','#4b5061');g.fillStyle='#6b7183';const q=world(b,{x:b.circleRadius*.45,y:0});g.beginPath();g.arc(q.x,q.y,b.circleRadius*.22,0,7);g.fill()}
+    else poly(b,'#c98b4f','#6b4523');
+  }
+  for(const o of S.movers)poly(o.b,'#ffcb3d','#8a6200');
+  for(const r of S.spin){poly(r.b,'#e8473f','#7c1c17');g.fillStyle='#333';g.beginPath();g.arc(r.x,r.y,11,0,7);g.fill()}
+  drawCar();
+  g.setTransform(1,0,0,1,0,0);
+}
+const rot=(p,a)=>({x:p.x*Math.cos(a)-p.y*Math.sin(a),y:p.x*Math.sin(a)+p.y*Math.cos(a)});
+
+function drawCar(){
+  const {body,wheels,d,off,head}=S.car;
+  g.save();g.translate(body.position.x,body.position.y);g.rotate(body.angle);
+  const [cx,cy,cw,ch]=d.cab, ox=off.x, oy=off.y;
+  // Fahrer
+  const bus=d===CARS.bus;
+  g.fillStyle='#ffd2a6';g.beginPath();g.arc(head.x,head.y,9,0,7);g.fill();
+  g.fillStyle='#2456d6';g.beginPath();g.arc(head.x,head.y-1,10,Math.PI,0);g.fill();
+  g.fillStyle='#222';g.fillRect(head.x+3,head.y,3,3);
+  rr(ox-d.w/2,oy-d.h/2,d.w,d.h,8,d.color);
+  rr(ox+cx-cw/2,oy+cy-ch/2,cw,ch+3,6,d.color);
+  if(bus)for(let i=0;i<5;i++)rr(ox-68+i*28,oy+cy-4,22,13,3,'#bfe6ff');
+  else rr(ox+cx,oy+cy-ch/2+4,cw/2-4,ch-9,3,'#bfe6ff');
+  rr(ox+d.w/2-7,oy-6,7,8,2,'#fff6a8');
+  g.fillStyle='#0002';g.fillRect(ox-d.w/2+4,oy+3,d.w-8,5);
+  g.restore();
+  for(const w of wheels){
+    g.save();g.translate(w.position.x,w.position.y);g.rotate(w.angle);
+    g.fillStyle='#23252e';g.beginPath();g.arc(0,0,d.r,0,7);g.fill();
+    g.fillStyle='#cfd4e0';g.beginPath();g.arc(0,0,d.r*.5,0,7);g.fill();
+    g.fillStyle='#23252e';g.fillRect(-d.r*.5,-2,d.r,4);g.fillRect(-2,-d.r*.5,4,d.r);
+    g.restore();
+  }
+}
+function groundY(x){
+  for(const p of S.lv.g)for(let k=0;k+3<p.length;k+=2)
+    if(x>=p[k]&&x<=p[k+2])return p[k+1]+(p[k+3]-p[k+1])*(x-p[k])/(p[k+2]-p[k]);
+  return 400;
+}
+
+/* ---------- Schleife ---------- */
+let last=0, acc=0, shown='';
+function frame(now){
+  requestAnimationFrame(frame);
+  acc+=Math.min(100,now-(last||now));last=now;
+  const l=keys.has('ArrowLeft')||keys.has('KeyA')||touch.l.size>0;
+  const r=keys.has('ArrowRight')||keys.has('KeyD')||touch.r.size>0;
+  while(acc>=STEP){if(!inMenu)step(l,r);acc-=STEP}
+  draw();
+  const s=`Level ${current+1}: ${S.lv.n}<small>${S.t.toFixed(1)} s</small>`;
+  if(s!==shown)$('info').innerHTML=shown=s;
+}
+function boot(data){
+  load(data.level||0);current=data.level||0;
+  menu();
+  if(data.playing)start(current);
+  requestAnimationFrame(frame);
+}
+window.claude?.hot?.snapshot(()=>({level:current,playing:!inMenu}));
+window.claude?.hot?.ready?window.claude.hot.ready(boot):boot(window.claude?.hot?.data??{});
+</script>
+</body>
+</html>
