@@ -68,9 +68,9 @@ const STEP=1000/120;
 
 /* ---------- Fahrzeuge ---------- */
 const CARS={
-  buggy:{w:96,h:24,r:19,wx:36,wy:18,speed:.26,color:'#ff5a4e',cab:[-14,-22,40,22]},
-  monster:{w:104,h:24,r:30,wx:42,wy:26,speed:.18,color:'#8a5cff',cab:[-8,-23,44,22]},
-  bus:{w:170,h:36,r:18,wx:62,wy:24,speed:.24,color:'#ffb020',cab:[0,-24,150,14]}
+  buggy:{w:96,h:24,r:19,wx:36,wy:18,speed:.36,color:'#ff5a4e',cab:[-14,-22,40,22]},
+  monster:{w:104,h:24,r:30,wx:42,wy:26,speed:.25,color:'#8a5cff',cab:[-8,-23,44,22]},
+  bus:{w:170,h:36,r:18,wx:62,wy:24,speed:.32,color:'#ffb020',cab:[0,-24,150,14]}
 };
 
 /* ---------- Level: ground = Liste von Streckenzügen [x,y,...] ---------- */
@@ -104,7 +104,7 @@ const terrain={isStatic:true,friction:1,frictionStatic:2,label:'ground'};
 function load(i){
   const lv=L[i];
   const engine=Engine.create({positionIterations:12,velocityIterations:10,constraintIterations:4});
-  engine.gravity.y=1;
+  engine.gravity.y=1.15;
   const W=engine.world, add=b=>(Composite.add(W,b),b);
   S={i,lv,engine,ground:[],loose:[],movers:[],spin:[],links:[],t:0,state:'play',started:false,deathY:0};
   let maxY=0;
@@ -162,12 +162,12 @@ function makeCar(d){
   Body.setDensity(body,.0015);
   const off={x:x-body.position.x,y:y-body.position.y};
   const wheels=[-d.wx,d.wx].map(wx=>Bodies.circle(x+wx,y+d.wy,d.r,
-    {collisionFilter:{group:grp},friction:1,frictionStatic:3,density:.0015,label:'wheel'},28));
+    {collisionFilter:{group:grp},friction:1,frictionStatic:3,restitution:.25,density:.0012,label:'wheel'},28));
   Composite.add(W,[body,...wheels]);
   for(const w of wheels){
     const lx=w.position.x-body.position.x, ly=w.position.y-body.position.y;
     for(const s of[-24,24])
-      Composite.add(W,Constraint.create({bodyA:body,pointA:{x:lx+s,y:ly-30},bodyB:w,stiffness:.22,damping:.12}));
+      Composite.add(W,Constraint.create({bodyA:body,pointA:{x:lx+s,y:ly-30},bodyB:w,stiffness:.17,damping:.05}));
   }
   const head={x:off.x+cx+(d===CARS.bus?62:2),y:off.y+cy-ch/2-7};
   S.car={d,body,wheels,off,head};
@@ -186,17 +186,18 @@ function step(left,right){
   if(S.state==='play'){
     for(const w of car.wheels){
       const a=w.angularVelocity;
-      if(dir){const t=dir*car.d.speed; Body.setAngularVelocity(w,a+Math.max(-.006,Math.min(.006,t-a)))}
-      else Body.setAngularVelocity(w,a*(left&&right?.8:.985));
+      if(dir){const t=dir*car.d.speed; Body.setAngularVelocity(w,a+Math.max(-.022,Math.min(.022,t-a)))}
+      else Body.setAngularVelocity(w,a*(left&&right?.7:.97));
     }
     if(dir){
-      const av=car.body.angularVelocity, k=grounded?.00022:.0011;
-      if(av*dir<.05)Body.setAngularVelocity(car.body,av+dir*k);
+      // Gas kippt nach vorn, Rückwärts/Bremse nach hinten; in der Luft kräftig genug für Überschläge
+      const av=car.body.angularVelocity, k=grounded?.0005:.0021;
+      if(av*dir<.085)Body.setAngularVelocity(car.body,av+dir*k);
     }
   }
   // zusätzlicher Schub am Boden, damit auch schwere Fahrzeuge Steigungen schaffen
-  if(S.state==='play'&&dir&&grounded&&car.body.velocity.x*dir<4){
-    const f=dir*.00028*(car.body.mass+car.wheels[0].mass+car.wheels[1].mass);
+  if(S.state==='play'&&dir&&grounded&&car.body.velocity.x*dir<6){
+    const f=dir*.00055*(car.body.mass+car.wheels[0].mass+car.wheels[1].mass);
     Body.applyForce(car.body,car.body.position,{x:Math.cos(car.body.angle)*f,y:Math.sin(car.body.angle)*f});
   }
   for(const o of S.movers){
